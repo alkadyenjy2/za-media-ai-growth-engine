@@ -121,6 +121,7 @@ export const update = mutation({
 export const remove = mutation({
   args: { table: tableValidator, id: v.string() },
   handler: async (ctx, args) => {
+    if (args.table === "meta_connections") throw new Error("Meta connections must be managed by a verified OAuth flow");
     const ws = await requireWorkspace(ctx);
     const normalizedId = ctx.db.normalizeId(args.table, args.id);
     if (!normalizedId) throw new Error("Record not found");
