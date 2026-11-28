@@ -106,7 +106,7 @@ export const update = mutation({
     await assertWorkspaceReferences(ctx.db, args.table, patch, ws!._id.toString());
 
     // Only tables declaring updated_at in the schema may receive it.
-    if (args.table === "companies" || args.table === "leads" || args.table === "meta_connections") {
+    if (args.table === "companies" || args.table === "leads") {
       patch.updated_at = new Date().toISOString();
     } else {
       delete patch.updated_at;
