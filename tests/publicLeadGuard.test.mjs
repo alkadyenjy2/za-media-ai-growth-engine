@@ -16,16 +16,18 @@ test('public lead intake only accepts JSON requests', () => {
 test('public lead intake enforces a bounded request body before parsing', () => {
   assert.match(source, /MAX_PUBLIC_LEAD_BODY_BYTES/);
   assert.match(source, /request\.body\.getReader\(\)/);
-  assert.match(source, /PUBLIC_LEAD_BODY_TOO_LARGE/);
+  assert.match(source, /Request body too large/);
 });
 
 test('public lead intake validates field lengths instead of silently truncating input', () => {
   assert.match(source, /isValidLeadPayload/);
-  assert.match(source, /full_name.{0,80}120/s);
-  assert.match(source, /email.{0,80}254/s);
+  assert.match(source, /fullName\.length <= 120/);
+  assert.match(source, /email\.length <= 254/);
+  assert.match(source, /phone\.trim\(\)\.length <= 80/);
+  assert.match(source, /company\.trim\(\)\.length <= 160/);
 });
 
 test('public lead intake preserves the honeypot and generic error response', () => {
-  assert.match(source, /clean\(body\?\.website, 200\)/);
+  assert.match(source, /clean\(body\?\.website\)/);
   assert.match(source, /Lead intake failed/);
 });
