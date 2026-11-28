@@ -54,5 +54,6 @@ test('public lead intake applies a durable global per-minute rate limit before w
   assert.match(schema, /by_window/);
   assert.match(source, /MAX_PUBLIC_LEAD_REQUESTS_PER_MINUTE/);
   assert.match(source, /consumeRateLimit/);
-  assert.match(source, /status: 429/);
+  assert.match(source, /Lead intake rate limit exceeded/);
+  assert.match(source, /}, 429, origin\)/);
 });
