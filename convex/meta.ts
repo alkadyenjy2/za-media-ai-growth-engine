@@ -111,7 +111,7 @@ export const recordWebhook = internalMutation({
     if (BLOCKED_PAGE_IDS.has(args.page_id)) return { ok: false, reason: "BLOCKED_PAGE_ID" };
     const pageScopedIdempotencyKey = "meta:" + args.page_id + ":" + args.leadgen_id;
     const existingLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", pageScopedIdempotencyKey)).unique();
-    if (existingLead) return { ok: true, duplicate: true, lead_id: existingLead._id.toString() };
+    if (existingLead && existingLead.workspace_id === connection.workspace_id) return { ok: true, duplicate: true, lead_id: existingLead._id.toString() };
     const legacyLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", "meta:" + args.leadgen_id)).unique();
     if (legacyLead && legacyLead.workspace_id === connection.workspace_id) return { ok: true, duplicate: true, lead_id: legacyLead._id.toString() };
 
