@@ -1,5 +1,3 @@
-[Reading 126 lines from start (total: 126 lines, 0 remaining)]
-
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { withoutWorkspaceId } from "./workspacePatch.js";
@@ -126,5 +124,3 @@ export const remove = mutation({
     return true;
   },
 });
-
-[executed on device: Fattouh (56a30849-64f5-492f-b25c-460b6344fdfa)]
