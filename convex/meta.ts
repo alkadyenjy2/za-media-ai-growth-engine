@@ -92,10 +92,6 @@ export const recordWebhook = internalMutation({
     const legacyLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", "meta:" + args.leadgen_id)).unique();
     if (legacyLead) return { ok: true, duplicate: true, lead_id: legacyLead._id.toString() };
 
-    const auditRows = await ctx.db.query("audit_logs").withIndex("by_workspace", (q: any) => q.eq("workspace_id", connection.workspace_id)).collect();
-    const existing = auditRows.find((row: any) => row.action === "meta_webhook_received" && row.details?.page_id === args.page_id && row.details?.leadgen_id === args.leadgen_id);
-    if (existing) return { ok: true, duplicate: true, evidence_id: existing._id.toString() };
-
     const lead = args.retrieved_lead ?? {};
     const fields = fieldMap(lead.field_data);
     const email = pick(fields, ["email", "e-mail", "email_address"]);
