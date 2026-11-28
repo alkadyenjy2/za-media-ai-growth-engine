@@ -10,9 +10,12 @@ test("Meta webhook responds with retryable 503 when lead processing fails", () =
   assert.match(source, /accepted: !hasProcessingFailure/);
 });
 
-test("Meta lead persistence retains idempotency checks before inserting leads", () => {
-  assert.match(source, /eq\("idempotency_key", "meta:" \+ args\.leadgen_id\)/);
-  assert.match(source, /row\.action === "meta_webhook_received" && row\.details\?\.page_id === args\.page_id && row\.details\?\.leadgen_id === args\.leadgen_id/);
+test("Meta lead persistence retains indexed idempotency checks before inserting leads", () => {
+  const recordWebhook = source.slice(source.indexOf("export const recordWebhook ="));
+  assert.match(recordWebhook, /withIndex\("by_idempotency"/);
+  assert.match(recordWebhook, /eq\("idempotency_key", "meta:" \+ args\.leadgen_id\)/);
+  assert.match(recordWebhook, /const pageScopedIdempotencyKey = "meta:" \+ args\.page_id \+ ":" \+ args\.leadgen_id/);
+  assert.ok(recordWebhook.indexOf('withIndex("by_idempotency"') < recordWebhook.indexOf('ctx.db.insert("leads"'));
 });
 
 test("Failed Graph API retrieval is surfaced as a processing failure", () => {
@@ -56,4 +59,35 @@ test("unexpected internal processing errors are sanitized before webhook respons
   const webhook = source.slice(source.indexOf("export const webhook"));
   assert.doesNotMatch(webhook, /const reason = error instanceof Error \? error\.message/);
   assert.match(webhook, /META_WEBHOOK_PROCESSING_FAILED/);
+});
+
+test("Meta page access token is sent in the Authorization header, never in the request URL", () => {
+  assert.match(source, /headers:\s*\{\s*Authorization:\s*"Bearer " \+ pageAccessToken\s*\}/);
+  assert.doesNotMatch(source, /searchParams\.set\("access_token", pageAccessToken\)/);
+});
+
+
+test("Meta webhook deduplication uses the indexed durable event ledger without scanning workspace audit history", () => {
+  const recordWebhook = source.slice(source.indexOf("export const recordWebhook ="));
+  const webhook = recordWebhook.slice(0, recordWebhook.indexOf("export const webhook"));
+  assert.doesNotMatch(webhook, /ctx\.db\.query\("audit_logs"\)[\s\S]*?\.collect\(\)/);
+  assert.match(source, /existing\?\.status === "processed"/);
+  assert.match(source, /existingIsFreshlyProcessing/);
+});
+
+test("Meta webhook rejects oversized request bodies before parsing or persisting events", () => {
+  assert.match(source, /MAX_META_WEBHOOK_BODY_BYTES/);
+  assert.match(source, /readBoundedMetaBody\(request\)/);
+  assert.match(source, /META_WEBHOOK_BODY_TOO_LARGE/);
+  assert.doesNotMatch(source, /const rawBody = await request\.text\(\)/);
+});
+
+
+test("legacy Meta idempotency records are only reused inside the connected workspace", () => {
+  assert.match(source, /if \(legacyLead && legacyLead\.workspace_id === connection\.workspace_id\) return/);
+});
+
+
+test("page-scoped Meta idempotency records are only reused inside the connected workspace", () => {
+  assert.match(source, /if \(existingLead && existingLead\.workspace_id === connection\.workspace_id\) return/);
 });

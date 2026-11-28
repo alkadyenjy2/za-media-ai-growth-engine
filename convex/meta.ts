@@ -6,6 +6,29 @@ import { resolveMetaGraphApiVersion } from "./metaVersion.js";
 const BLOCKED_PAGE_IDS = new Set(["179969831856298"]);
 const GRAPH_API_VERSION = resolveMetaGraphApiVersion();
 
+const MAX_META_WEBHOOK_BODY_BYTES = 64 * 1024;
+
+async function readBoundedMetaBody(request: Request): Promise<string | null> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_META_WEBHOOK_BODY_BYTES) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let body = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_META_WEBHOOK_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    body += decoder.decode(value, { stream: true });
+  }
+  return body + decoder.decode();
+}
+
 async function hmacSha256Hex(payload: string, secret: string) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
@@ -28,8 +51,7 @@ function pick(map: Record<string, string>, names: string[]) { for (const name of
 async function retrieveLead(leadgenId: string, pageAccessToken: string) {
   const url = new URL("https://graph.facebook.com/" + GRAPH_API_VERSION + "/" + encodeURIComponent(leadgenId));
   url.searchParams.set("fields", "id,created_time,field_data,ad_id,form_id,campaign_id");
-  url.searchParams.set("access_token", pageAccessToken);
-  const response = await fetch(url.toString(), { method: "GET" });
+  const response = await fetch(url.toString(), { method: "GET", headers: { Authorization: "Bearer " + pageAccessToken } });
   if (!response.ok) throw new Error("META_LEAD_RETRIEVAL_FAILED:" + response.status);
   return await response.json();
 }
@@ -89,13 +111,9 @@ export const recordWebhook = internalMutation({
     if (BLOCKED_PAGE_IDS.has(args.page_id)) return { ok: false, reason: "BLOCKED_PAGE_ID" };
     const pageScopedIdempotencyKey = "meta:" + args.page_id + ":" + args.leadgen_id;
     const existingLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", pageScopedIdempotencyKey)).unique();
-    if (existingLead) return { ok: true, duplicate: true, lead_id: existingLead._id.toString() };
+    if (existingLead && existingLead.workspace_id === connection.workspace_id) return { ok: true, duplicate: true, lead_id: existingLead._id.toString() };
     const legacyLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", "meta:" + args.leadgen_id)).unique();
-    if (legacyLead) return { ok: true, duplicate: true, lead_id: legacyLead._id.toString() };
-
-    const auditRows = await ctx.db.query("audit_logs").withIndex("by_workspace", (q: any) => q.eq("workspace_id", connection.workspace_id)).collect();
-    const existing = auditRows.find((row: any) => row.action === "meta_webhook_received" && row.details?.page_id === args.page_id && row.details?.leadgen_id === args.leadgen_id);
-    if (existing) return { ok: true, duplicate: true, evidence_id: existing._id.toString() };
+    if (legacyLead && legacyLead.workspace_id === connection.workspace_id) return { ok: true, duplicate: true, lead_id: legacyLead._id.toString() };
 
     const lead = args.retrieved_lead ?? {};
     const fields = fieldMap(lead.field_data);
@@ -138,7 +156,8 @@ export const webhook = httpAction(async (ctx, request) => {
   const pageAccessToken = process.env.META_PAGE_ACCESS_TOKEN;
   if (!appSecret) return new Response("META_APP_SECRET not configured", { status: 503 });
   if (!pageAccessToken) return new Response("META_PAGE_ACCESS_TOKEN not configured", { status: 503 });
-  const rawBody = await request.text();
+  const rawBody = await readBoundedMetaBody(request);
+  if (rawBody === null) return new Response("META_WEBHOOK_BODY_TOO_LARGE", { status: 413 });
   const signature = request.headers.get("x-hub-signature-256") ?? "";
   if (!signature.startsWith("sha256=")) return new Response("Invalid signature", { status: 401 });
   const expected = await hmacSha256Hex(rawBody, appSecret);
