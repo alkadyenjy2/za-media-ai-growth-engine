@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertRecordInWorkspace } from '../convex/relatedRecordGuard.js';
+import { assertRecordInWorkspace, assertWorkspaceReferences } from '../convex/relatedRecordGuard.js';
 
 function fakeDb(table, owner) {
   return {
@@ -30,4 +30,27 @@ test('rejects an ID that belongs to a different table', async () => {
 test('rejects a missing related record', async () => {
   const db = { normalizeId() { return null; }, async get() { return null; } };
   await assert.rejects(() => assertRecordInWorkspace(db, 'leads', 'missing', 'workspace-a'), /Related record not found/);
+});
+
+
+test('rejects cross-workspace foreign keys on generic lead creation and updates', async () => {
+  const db = fakeDb('companies', 'workspace-b');
+  await assert.rejects(
+    () => assertWorkspaceReferences(db, 'leads', { company_id: 'company-b' }, 'workspace-a'),
+    /Related record not found/,
+  );
+});
+
+test('accepts same-workspace references and ignores omitted optional references', async () => {
+  const db = fakeDb('companies', 'workspace-a');
+  await assert.doesNotReject(() => assertWorkspaceReferences(db, 'campaigns', { company_id: 'company-a' }, 'workspace-a'));
+  await assert.doesNotReject(() => assertWorkspaceReferences(db, 'campaigns', {}, 'workspace-a'));
+});
+
+test('rejects malformed foreign-key values before database writes', async () => {
+  const db = fakeDb('companies', 'workspace-a');
+  await assert.rejects(
+    () => assertWorkspaceReferences(db, 'contacts', { company_id: 42 }, 'workspace-a'),
+    /Related record not found/,
+  );
 });
