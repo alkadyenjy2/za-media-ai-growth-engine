@@ -113,7 +113,7 @@ export const recordWebhook = internalMutation({
     const existingLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", pageScopedIdempotencyKey)).unique();
     if (existingLead) return { ok: true, duplicate: true, lead_id: existingLead._id.toString() };
     const legacyLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", "meta:" + args.leadgen_id)).unique();
-    if (legacyLead) return { ok: true, duplicate: true, lead_id: legacyLead._id.toString() };
+    if (legacyLead && legacyLead.workspace_id === connection.workspace_id) return { ok: true, duplicate: true, lead_id: legacyLead._id.toString() };
 
     const lead = args.retrieved_lead ?? {};
     const fields = fieldMap(lead.field_data);
