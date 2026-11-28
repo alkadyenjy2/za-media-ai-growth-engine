@@ -31,3 +31,12 @@ test('public lead intake preserves the honeypot and generic error response', () 
   assert.match(source, /clean\(body\?\.website\)/);
   assert.match(source, /Lead intake failed/);
 });
+
+
+test('public lead workspace resolution uses indexed name lookup or a validated configured ID', async () => {
+  const schema = await readFile(new URL('../convex/schema.ts', import.meta.url), 'utf8');
+  assert.match(schema, /workspaces: defineTable[\s\S]*?index\("by_name", \["name"\]\)/);
+  assert.match(source, /normalizeId\("workspaces", configuredWorkspaceId\)/);
+  assert.match(source, /withIndex\("by_name"[\s\S]*?\.take\(2\)/);
+  assert.doesNotMatch(source, /ctx\.db\.query\("workspaces"\)\.collect\(\)/);
+});
