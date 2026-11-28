@@ -1,5 +1,3 @@
-[Reading 33 lines from start (total: 33 lines, 0 remaining)]
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertRecordInWorkspace } from '../convex/relatedRecordGuard.js';
@@ -33,5 +31,3 @@ test('rejects a missing related record', async () => {
   const db = { normalizeId() { return null; }, async get() { return null; } };
   await assert.rejects(() => assertRecordInWorkspace(db, 'leads', 'missing', 'workspace-a'), /Related record not found/);
 });
-
-[executed on device: Fattouh (56a30849-64f5-492f-b25c-460b6344fdfa)]
