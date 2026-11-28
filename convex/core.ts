@@ -43,6 +43,7 @@ export const list = query({
 export const insert = mutation({
   args: { table: tableValidator, data: v.any() },
   handler: async (ctx, args) => {
+    if (args.table === "meta_connections") throw new Error("Meta connections must be managed by a verified OAuth flow");
     const ws = await requireWorkspace(ctx);
     const now = new Date().toISOString();
     const input = args.data as Record<string, any>;
@@ -95,6 +96,7 @@ export const insert = mutation({
 export const update = mutation({
   args: { table: tableValidator, id: v.string(), data: v.any() },
   handler: async (ctx, args) => {
+    if (args.table === "meta_connections") throw new Error("Meta connections must be managed by a verified OAuth flow");
     const ws = await requireWorkspace(ctx);
     const normalizedId = ctx.db.normalizeId(args.table, args.id);
     if (!normalizedId) throw new Error("Record not found");
