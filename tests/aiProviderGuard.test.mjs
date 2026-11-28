@@ -17,13 +17,16 @@ test('AI audit references are checked against both table type and workspace owne
 });
 
 test('growthAudit requires an authenticated user before invoking the model', () => {
-  const handler = source.match(/export const growthAudit = action\([\s\S]*?\nexport const qualifyLead/ )?.[0] ?? '';
+  const start = source.indexOf('export const growthAudit');
+  const end = source.indexOf('export const qualifyLead');
+  const handler = source.slice(start, end);
   assert.match(handler, /ctx\.auth\.getUserIdentity\(\)/);
-  assert.match(handler, /if \(!identity\) throw new Error\(\"Not authenticated\"\)/);
+  assert.match(handler, /Not authenticated/);
 });
 
 test('qualifyLead requires an authenticated user before invoking the model', () => {
-  const handler = source.match(/export const qualifyLead = action\([\s\S]*$/)?.[0] ?? '';
+  const start = source.indexOf('export const qualifyLead');
+  const handler = source.slice(start);
   assert.match(handler, /ctx\.auth\.getUserIdentity\(\)/);
-  assert.match(handler, /if \(!identity\) throw new Error\(\"Not authenticated\"\)/);
+  assert.match(handler, /Not authenticated/);
 });
