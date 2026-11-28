@@ -46,3 +46,13 @@ test('public lead idempotency never returns a lead owned by another workspace', 
   assert.match(source, /existingLead\.workspace_id === workspace\._id\.toString\(\)/);
   assert.match(source, /if \(existingLead\) \{[\s\S]*?Public lead idempotency key is already owned by another workspace/);
 });
+
+
+test('public lead intake applies a durable global per-minute rate limit before writing leads', async () => {
+  const schema = await readFile(new URL('../convex/schema.ts', import.meta.url), 'utf8');
+  assert.match(schema, /public_lead_rate_limits: defineTable/);
+  assert.match(schema, /by_window/);
+  assert.match(source, /MAX_PUBLIC_LEAD_REQUESTS_PER_MINUTE/);
+  assert.match(source, /consumeRateLimit/);
+  assert.match(source, /status: 429/);
+});
