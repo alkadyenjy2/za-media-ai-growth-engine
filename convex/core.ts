@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { withoutWorkspaceId } from "./workspacePatch.js";
+import { assertWorkspaceReferences } from "./relatedRecordGuard.js";
 import { getWorkspaceRows } from "./workspaceQuery.js";
 
 const tables = ["companies","contacts","leads","campaigns","conversations","messages","audit_logs","income_records","ai_audits","prospect_outreach_events","meta_connections"] as const;
@@ -84,6 +85,8 @@ export const insert = mutation({
         break;
     }
 
+    await assertWorkspaceReferences(ctx.db, args.table, data, ws!._id.toString());
+
     const id = await ctx.db.insert(args.table, data as any);
     return { ...data, id: id.toString(), _id: id.toString() };
   },
@@ -98,6 +101,7 @@ export const update = mutation({
     const existing = await ctx.db.get(args.table, normalizedId);
     if (!existing || (existing as any).workspace_id !== ws!._id.toString()) throw new Error("Record not found");
     const patch = withoutWorkspaceId(args.data as Record<string, unknown>) as Record<string, any>;
+    await assertWorkspaceReferences(ctx.db, args.table, patch, ws!._id.toString());
 
     // Only tables declaring updated_at in the schema may receive it.
     if (args.table === "companies" || args.table === "leads" || args.table === "meta_connections") {
