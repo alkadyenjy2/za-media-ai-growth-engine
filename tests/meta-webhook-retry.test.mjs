@@ -57,3 +57,8 @@ test("unexpected internal processing errors are sanitized before webhook respons
   assert.doesNotMatch(webhook, /const reason = error instanceof Error \? error\.message/);
   assert.match(webhook, /META_WEBHOOK_PROCESSING_FAILED/);
 });
+
+test("Meta page access token is sent in the Authorization header, never in the request URL", () => {
+  assert.match(source, /headers:\s*\{\s*Authorization:\s*\"Bearer \" \+ pageAccessToken\s*\}/);
+  assert.doesNotMatch(source, /searchParams\.set\(\"access_token\", pageAccessToken\)/);
+});
