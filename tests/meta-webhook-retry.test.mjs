@@ -71,3 +71,11 @@ test("Meta webhook deduplication uses the indexed durable event ledger without s
   assert.match(source, /existing\?\.status === "processed"/);
   assert.match(source, /existingIsFreshlyProcessing/);
 });
+
+
+test("Meta webhook rejects oversized request bodies before parsing or persisting events", () => {
+  assert.match(source, /MAX_META_WEBHOOK_BODY_BYTES/);
+  assert.match(source, /readBoundedMetaBody\(request\)/);
+  assert.match(source, /META_WEBHOOK_BODY_TOO_LARGE/);
+  assert.doesNotMatch(source, /const rawBody = await request\.text\(\)/);
+});
