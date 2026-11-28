@@ -28,8 +28,7 @@ function pick(map: Record<string, string>, names: string[]) { for (const name of
 async function retrieveLead(leadgenId: string, pageAccessToken: string) {
   const url = new URL("https://graph.facebook.com/" + GRAPH_API_VERSION + "/" + encodeURIComponent(leadgenId));
   url.searchParams.set("fields", "id,created_time,field_data,ad_id,form_id,campaign_id");
-  url.searchParams.set("access_token", pageAccessToken);
-  const response = await fetch(url.toString(), { method: "GET" });
+  const response = await fetch(url.toString(), { method: "GET", headers: { Authorization: "Bearer " + pageAccessToken } });
   if (!response.ok) throw new Error("META_LEAD_RETRIEVAL_FAILED:" + response.status);
   return await response.json();
 }
