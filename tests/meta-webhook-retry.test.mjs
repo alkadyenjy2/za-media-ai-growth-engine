@@ -62,3 +62,12 @@ test("Meta page access token is sent in the Authorization header, never in the r
   assert.match(source, /headers:\s*\{\s*Authorization:\s*\"Bearer \" \+ pageAccessToken\s*\}/);
   assert.doesNotMatch(source, /searchParams\.set\(\"access_token\", pageAccessToken\)/);
 });
+
+
+test("Meta webhook deduplication uses the indexed durable event ledger without scanning workspace audit history", () => {
+  const recordWebhook = source.slice(source.indexOf("export const recordWebhook ="));
+  const webhook = recordWebhook.slice(0, recordWebhook.indexOf("export const webhook"));
+  assert.doesNotMatch(webhook, /ctx\.db\.query\("audit_logs"\)[\s\S]*?\.collect\(\)/);
+  assert.match(source, /existing\?\.status === "processed"/);
+  assert.match(source, /existingIsFreshlyProcessing/);
+});
