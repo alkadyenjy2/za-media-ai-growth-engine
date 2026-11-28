@@ -1,12 +1,19 @@
+[Reading 126 lines from start (total: 126 lines, 0 remaining)]
+
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { withoutWorkspaceId } from "./workspacePatch.js";
+import { getWorkspaceRows } from "./workspaceQuery.js";
+
 const tables = ["companies","contacts","leads","campaigns","conversations","messages","audit_logs","income_records","ai_audits","prospect_outreach_events","meta_connections"] as const;
 const tableValidator = v.union(...tables.map((name) => v.literal(name)));
+
 async function getWorkspace(ctx: any) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Not authenticated");
   return await ctx.db.query("workspaces").withIndex("by_owner", (q: any) => q.eq("ownerSubject", identity.subject)).unique();
 }
+
 async function requireWorkspace(ctx: any) {
   const existing = await getWorkspace(ctx);
   if (existing) return existing;
@@ -16,21 +23,24 @@ async function requireWorkspace(ctx: any) {
   const id = await ctx.db.insert("workspaces", { name: "ZA Media", ownerSubject: identity.subject, created_at: now });
   return await ctx.db.get(id);
 }
+
 export const workspace = query({ args: {}, handler: async (ctx) => getWorkspace(ctx) });
+
 export const ensureWorkspace = mutation({ args: {}, handler: async (ctx) => {
   const ws = await requireWorkspace(ctx);
   return ws ? { ...ws, id: ws._id.toString() } : null;
 }});
+
 export const list = query({
   args: { table: tableValidator, limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const ws = await getWorkspace(ctx);
     if (!ws) return [];
     const limit = Math.min(Math.max(args.limit ?? 100, 1), 500);
-    const rows = await ctx.db.query(args.table).collect();
-    return rows.filter((row: any) => row.workspace_id === ws._id.toString()).slice(0, limit);
+    return await getWorkspaceRows(ctx.db, args.table, ws._id.toString(), limit);
   },
 });
+
 export const insert = mutation({
   args: { table: tableValidator, data: v.any() },
   handler: async (ctx, args) => {
@@ -43,9 +53,7 @@ export const insert = mutation({
       created_at: input.created_at ?? now,
     };
 
-    // The legacy-compatible client intentionally keeps forms small. Supply
-    // schema-required operational defaults here so every CRUD surface writes
-    // valid Convex documents rather than failing at runtime.
+    // Supply schema-required operational defaults for legacy-compatible forms.
     switch (args.table) {
       case "companies":
         data.country ??= "unspecified";
@@ -82,6 +90,7 @@ export const insert = mutation({
     return { ...data, id: id.toString(), _id: id.toString() };
   },
 });
+
 export const update = mutation({
   args: { table: tableValidator, id: v.string(), data: v.any() },
   handler: async (ctx, args) => {
@@ -90,20 +99,21 @@ export const update = mutation({
     if (!normalizedId) throw new Error("Record not found");
     const existing = await ctx.db.get(args.table, normalizedId);
     if (!existing || (existing as any).workspace_id !== ws!._id.toString()) throw new Error("Record not found");
-    const patch = { ...(args.data as Record<string, any>) };
-    // Workspace ownership is assigned by the server and must never be client-editable.
-    delete patch.workspace_id;
-    // Only tables declaring updated_at in the Convex schema may receive it.
+    const patch = withoutWorkspaceId(args.data as Record<string, unknown>) as Record<string, any>;
+
+    // Only tables declaring updated_at in the schema may receive it.
     if (args.table === "companies" || args.table === "leads" || args.table === "meta_connections") {
       patch.updated_at = new Date().toISOString();
     } else {
       delete patch.updated_at;
     }
+
     await ctx.db.patch(args.table, normalizedId, patch as any);
     const next = await ctx.db.get(args.table, normalizedId);
     return next ? { ...(next as any), id: normalizedId.toString(), _id: normalizedId.toString() } : null;
   },
 });
+
 export const remove = mutation({
   args: { table: tableValidator, id: v.string() },
   handler: async (ctx, args) => {
@@ -116,3 +126,5 @@ export const remove = mutation({
     return true;
   },
 });
+
+[executed on device: Fattouh (56a30849-64f5-492f-b25c-460b6344fdfa)]
