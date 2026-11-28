@@ -84,3 +84,8 @@ test("Meta webhook rejects oversized request bodies before parsing or persisting
 test("legacy Meta idempotency records are only reused inside the connected workspace", () => {
   assert.match(source, /if \(legacyLead && legacyLead\.workspace_id === connection\.workspace_id\) return/);
 });
+
+
+test("page-scoped Meta idempotency records are only reused inside the connected workspace", () => {
+  assert.match(source, /if \(existingLead && existingLead\.workspace_id === connection\.workspace_id\) return/);
+});
