@@ -40,3 +40,9 @@ test('public lead workspace resolution uses indexed name lookup or a validated c
   assert.match(source, /withIndex\("by_name"[\s\S]*?\.take\(2\)/);
   assert.doesNotMatch(source, /ctx\.db\.query\("workspaces"\)\.collect\(\)/);
 });
+
+
+test('public lead idempotency never returns a lead owned by another workspace', () => {
+  assert.match(source, /existingLead\.workspace_id === workspace\._id\.toString\(\)/);
+  assert.match(source, /existingLead\.workspace_id !== workspace\._id\.toString\(\)/);
+});
