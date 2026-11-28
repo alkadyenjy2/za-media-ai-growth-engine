@@ -1,5 +1,3 @@
-[Reading 14 lines from start (total: 14 lines, 0 remaining)]
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getWorkspaceRows } from '../convex/workspaceQuery.js';
@@ -14,5 +12,3 @@ test('uses the workspace index and applies the database limit', async () => {
   assert.deepEqual(await getWorkspaceRows(db, 'leads', 'w1', 25), rows);
   assert.deepEqual(calls, [['query', 'leads'], ['index', 'by_workspace'], ['eq', 'workspace_id', 'w1'], ['take', 25]]);
 });
-
-[executed on device: Fattouh (56a30849-64f5-492f-b25c-460b6344fdfa)]
