@@ -14,3 +14,13 @@ test('remove rejects IDs that do not belong to the requested table', () => {
   assert.equal((source.match(/ctx\.db\.normalizeId\(args\.table, args\.id\)/g) ?? []).length, 2);
   assert.match(source, /ctx\.db\.delete\(args\.table, normalizedId\)/);
 });
+
+
+test('generic CRUD cannot create or mutate Meta connections outside a verified OAuth flow', () => {
+  const insertMutation = source.split('export const insert = mutation({')[1]?.split('export const update = mutation({')[0] ?? '';
+  const updateMutation = source.split('export const update = mutation({')[1]?.split('export const remove = mutation({')[0] ?? '';
+  assert.match(insertMutation, /args\.table === "meta_connections"/);
+  assert.match(updateMutation, /args\.table === "meta_connections"/);
+  assert.match(insertMutation, /verified OAuth flow/);
+  assert.match(updateMutation, /verified OAuth flow/);
+});
