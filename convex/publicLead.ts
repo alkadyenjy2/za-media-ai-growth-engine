@@ -3,6 +3,7 @@ import { httpAction, internalMutation } from "./_generated/server";
 import { anyApi } from "convex/server";
 
 const MAX_PUBLIC_LEAD_BODY_BYTES = 8 * 1024;
+const MAX_PUBLIC_LEAD_REQUESTS_PER_MINUTE = 60;
 const clean = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const emailOk = (value: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
 const ALLOWED_PUBLIC_LEAD_ORIGINS = new Set([
@@ -56,6 +57,38 @@ async function readBoundedBody(request: Request): Promise<string | null> {
   }
   return body + decoder.decode();
 }
+
+export const consumeRateLimit = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const minute = Math.floor(now / 60_000);
+    const windowKey = String(minute);
+    const existing = await ctx.db.query("public_lead_rate_limits")
+      .withIndex("by_window", (q) => q.eq("window_key", windowKey))
+      .unique();
+
+    if (existing) {
+      if (existing.count >= MAX_PUBLIC_LEAD_REQUESTS_PER_MINUTE) {
+        return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((60_000 - (now % 60_000)) / 1_000)) };
+      }
+      await ctx.db.patch(existing._id, { count: existing.count + 1 });
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+
+    const expired = await ctx.db.query("public_lead_rate_limits")
+      .withIndex("by_expires_at", (q) => q.lte("expires_at", now))
+      .take(10);
+    for (const bucket of expired) await ctx.db.delete(bucket._id);
+
+    await ctx.db.insert("public_lead_rate_limits", {
+      window_key: windowKey,
+      count: 1,
+      expires_at: (minute + 2) * 60_000,
+    });
+    return { allowed: true, retryAfterSeconds: 0 };
+  },
+});
 
 export const record = internalMutation({
   args: {
@@ -167,6 +200,13 @@ export const submit = httpAction(async (ctx, request) => {
   }
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
   if (!originAllowed) return new Response("Forbidden", { status: 403 });
+
+  const rateLimit = await ctx.runMutation(anyApi.publicLead.consumeRateLimit, {});
+  if (!rateLimit.allowed) {
+    const response = leadJsonResponse({ ok: false, error: "Lead intake rate limit exceeded" }, 429, origin);
+    response.headers.set("Retry-After", String(rateLimit.retryAfterSeconds));
+    return response;
+  }
 
   const contentType = request.headers.get("content-type") ?? "";
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
