@@ -6,6 +6,29 @@ import { resolveMetaGraphApiVersion } from "./metaVersion.js";
 const BLOCKED_PAGE_IDS = new Set(["179969831856298"]);
 const GRAPH_API_VERSION = resolveMetaGraphApiVersion();
 
+const MAX_META_WEBHOOK_BODY_BYTES = 64 * 1024;
+
+async function readBoundedMetaBody(request: Request): Promise<string | null> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_META_WEBHOOK_BODY_BYTES) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let body = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_META_WEBHOOK_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    body += decoder.decode(value, { stream: true });
+  }
+  return body + decoder.decode();
+}
+
 async function hmacSha256Hex(payload: string, secret: string) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
@@ -133,7 +156,8 @@ export const webhook = httpAction(async (ctx, request) => {
   const pageAccessToken = process.env.META_PAGE_ACCESS_TOKEN;
   if (!appSecret) return new Response("META_APP_SECRET not configured", { status: 503 });
   if (!pageAccessToken) return new Response("META_PAGE_ACCESS_TOKEN not configured", { status: 503 });
-  const rawBody = await request.text();
+  const rawBody = await readBoundedMetaBody(request);
+  if (rawBody === null) return new Response("META_WEBHOOK_BODY_TOO_LARGE", { status: 413 });
   const signature = request.headers.get("x-hub-signature-256") ?? "";
   if (!signature.startsWith("sha256=")) return new Response("Invalid signature", { status: 401 });
   const expected = await hmacSha256Hex(rawBody, appSecret);
