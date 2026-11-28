@@ -79,3 +79,8 @@ test("Meta webhook rejects oversized request bodies before parsing or persisting
   assert.match(source, /META_WEBHOOK_BODY_TOO_LARGE/);
   assert.doesNotMatch(source, /const rawBody = await request\.text\(\)/);
 });
+
+
+test("legacy Meta idempotency records are only reused inside the connected workspace", () => {
+  assert.match(source, /if \(legacyLead && legacyLead\.workspace_id === connection\.workspace_id\) return/);
+});
