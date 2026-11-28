@@ -1,5 +1,3 @@
-[Reading 13 lines from start (total: 13 lines, 0 remaining)]
-
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -13,5 +11,3 @@ test('workspace-scoped updates cannot move a record into another tenant workspac
   assert.ok(updateMutation.includes('withoutWorkspaceId(args.data'));
   assert.ok(guard.includes('workspace_id: _workspaceId, ...safePatch'));
 });
-
-[executed on device: Fattouh (56a30849-64f5-492f-b25c-460b6344fdfa)]
