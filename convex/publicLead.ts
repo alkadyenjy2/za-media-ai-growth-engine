@@ -96,8 +96,11 @@ export const record = internalMutation({
       .query("leads")
       .withIndex("by_idempotency", (q) => q.eq("idempotency_key", idempotencyKey))
       .first();
-    if (existingLead) {
+    if (existingLead && existingLead.workspace_id === workspace._id.toString()) {
       return { ok: true, duplicate: true, lead_id: existingLead._id.toString() };
+    }
+    if (existingLead) {
+      throw new Error("Public lead idempotency key is already owned by another workspace");
     }
 
     const companyId = await ctx.db.insert("companies", {
