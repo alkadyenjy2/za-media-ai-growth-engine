@@ -15,7 +15,7 @@ test("Meta lead persistence retains indexed idempotency checks before inserting 
   assert.match(recordWebhook, /withIndex\("by_idempotency"/);
   assert.match(recordWebhook, /eq\("idempotency_key", "meta:" \+ args\.leadgen_id\)/);
   assert.match(recordWebhook, /const pageScopedIdempotencyKey = "meta:" \+ args\.page_id \+ ":" \+ args\.leadgen_id/);
-  assert.ok(recordWebhook.indexOf("withIndex(\\"by_idempotency\\"") < recordWebhook.indexOf('ctx.db.insert("leads"'));
+  assert.ok(recordWebhook.indexOf('withIndex("by_idempotency"') < recordWebhook.indexOf('ctx.db.insert("leads"'));
 });
 
 test("Failed Graph API retrieval is surfaced as a processing failure", () => {
