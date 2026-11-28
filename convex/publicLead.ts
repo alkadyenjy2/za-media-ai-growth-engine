@@ -72,17 +72,23 @@ export const record = internalMutation({
     if (!fullName || fullName.length > 120 || !emailOk(email) || email.length > 254 ||
         phone.length > 80 || companyName.length > 160) throw new Error("Invalid lead details");
 
-    const workspaces = await ctx.db.query("workspaces").collect();
     const configuredWorkspaceId = process.env.PUBLIC_LEAD_WORKSPACE_ID;
-    const matches = configuredWorkspaceId
-      ? workspaces.filter((row: any) => row._id.toString() === configuredWorkspaceId)
-      : workspaces.filter((row: any) => row.name === "ZA Media");
-    if (matches.length !== 1) {
-      throw new Error(matches.length === 0
-        ? "ZA Media workspace is not initialized"
-        : "Public lead workspace is ambiguous; configure PUBLIC_LEAD_WORKSPACE_ID");
+    let workspace: any = null;
+    if (configuredWorkspaceId) {
+      const normalizedWorkspaceId = ctx.db.normalizeId("workspaces", configuredWorkspaceId);
+      if (normalizedWorkspaceId) workspace = await ctx.db.get(normalizedWorkspaceId);
+      if (!workspace) throw new Error("Configured public lead workspace was not found");
+    } else {
+      const matches = await ctx.db.query("workspaces")
+        .withIndex("by_name", (q: any) => q.eq("name", "ZA Media"))
+        .take(2);
+      if (matches.length !== 1) {
+        throw new Error(matches.length === 0
+          ? "ZA Media workspace is not initialized"
+          : "Public lead workspace is ambiguous; configure PUBLIC_LEAD_WORKSPACE_ID");
+      }
+      workspace = matches[0];
     }
-    const workspace = matches[0];
 
     const now = new Date().toISOString();
     const idempotencyKey = "website:" + email + ":" + now.slice(0, 10);
