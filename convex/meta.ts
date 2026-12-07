@@ -2,9 +2,9 @@ import { v } from "convex/values";
 import { httpAction, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { resolveMetaGraphApiVersion } from "./metaVersion.js";
+import { isRetryableMetaWebhookError } from "./metaRetry.js";
 
 const BLOCKED_PAGE_IDS = new Set(["179969831856298"]);
-const GRAPH_API_VERSION = resolveMetaGraphApiVersion();
 
 const MAX_META_WEBHOOK_BODY_BYTES = 64 * 1024;
 
@@ -48,11 +48,11 @@ function fieldMap(fieldData: unknown) {
   return map;
 }
 function pick(map: Record<string, string>, names: string[]) { for (const name of names) if (map[name]) return map[name]; return ""; }
-async function retrieveLead(leadgenId: string, pageAccessToken: string) {
-  const url = new URL("https://graph.facebook.com/" + GRAPH_API_VERSION + "/" + encodeURIComponent(leadgenId));
+async function retrieveLead(leadgenId: string, pageAccessToken: string, graphApiVersion: string) {
+  const url = new URL("https://graph.facebook.com/" + graphApiVersion + "/" + encodeURIComponent(leadgenId));
   url.searchParams.set("fields", "id,created_time,field_data,ad_id,form_id,campaign_id");
   const response = await fetch(url.toString(), { method: "GET", headers: { Authorization: "Bearer " + pageAccessToken } });
-  if (!response.ok) throw new Error("META_LEAD_RETRIEVAL_FAILED:" + response.status);
+  if (!response.ok) throw new Error("META_LEAD_RETRIEVAL_FAILED:" + response.status + ":upstream_error");
   return await response.json();
 }
 
@@ -62,36 +62,49 @@ export const recordWebhookReceipt = internalMutation({
     const event_key = args.page_id + ":" + args.leadgen_id;
     const existing = await ctx.db.query("meta_webhook_events").withIndex("by_event_key", (q: any) => q.eq("event_key", event_key)).unique();
     if (existing?.status === "processed") return { ok: true, duplicate: true, status: "processed", event_key };
+    if (existing?.status === "permanent_failed") {
+      return {
+        ok: false,
+        duplicate: true,
+        permanent: true,
+        status: "permanent_failed",
+        reason: existing.last_error ?? "PERMANENT_WEBHOOK_FAILURE",
+        event_key,
+      };
+    }
     const nowMs = Date.now();
     const existingIsFreshlyProcessing = existing?.status === "processing" && nowMs - Date.parse(existing.updated_at) < 5 * 60 * 1000;
     if (existingIsFreshlyProcessing) return { ok: false, duplicate: true, status: "processing", reason: "EVENT_PROCESSING", event_key };
     const connection = await ctx.db.query("meta_connections").withIndex("by_page", (q: any) => q.eq("page_id", args.page_id)).unique();
-    const verified = !!connection && connection.status === "verified" && !BLOCKED_PAGE_IDS.has(args.page_id);
+    const blocked = BLOCKED_PAGE_IDS.has(args.page_id);
+    const verified = !!connection && connection.status === "verified" && !blocked;
+    const failureReason = blocked ? "BLOCKED_PAGE_ID" : "NO_VERIFIED_META_CONNECTION";
+    const failureStatus = blocked ? "permanent_failed" : "retryable_failed";
     const now = new Date().toISOString();
     if (existing) {
       await ctx.db.patch(existing._id, {
-        status: verified ? "processing" : "retryable_failed",
+        status: verified ? "processing" : failureStatus,
         attempts: existing.attempts + 1,
         workspace_id: connection?.workspace_id,
-        last_error: verified ? undefined : "NO_VERIFIED_META_CONNECTION",
+        last_error: verified ? undefined : failureReason,
         updated_at: now,
       });
     } else {
       await ctx.db.insert("meta_webhook_events", {
         event_key, page_id: args.page_id, leadgen_id: args.leadgen_id, form_id: args.form_id,
         created_time: args.created_time, raw_payload: args.raw_payload,
-        status: verified ? "processing" : "retryable_failed", attempts: 1,
-        workspace_id: connection?.workspace_id, last_error: verified ? undefined : "NO_VERIFIED_META_CONNECTION",
+        status: verified ? "processing" : failureStatus, attempts: 1,
+        workspace_id: connection?.workspace_id, last_error: verified ? undefined : failureReason,
         updated_at: now,
       });
     }
-    if (!verified) return { ok: false, reason: BLOCKED_PAGE_IDS.has(args.page_id) ? "BLOCKED_PAGE_ID" : "NO_VERIFIED_META_CONNECTION", event_key };
+    if (!verified) return { ok: false, permanent: blocked, retryable: !blocked, status: failureStatus, reason: failureReason, event_key };
     return { ok: true, duplicate: false, status: "processing", event_key };
   },
 });
 
 export const markWebhookStatus = internalMutation({
-  args: { event_key: v.string(), status: v.union(v.literal("processed"), v.literal("retryable_failed")), last_error: v.optional(v.string()) },
+  args: { event_key: v.string(), status: v.union(v.literal("processed"), v.literal("retryable_failed"), v.literal("permanent_failed")), last_error: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const event = await ctx.db.query("meta_webhook_events").withIndex("by_event_key", (q: any) => q.eq("event_key", args.event_key)).unique();
     if (!event) return { ok: false, reason: "EVENT_NOT_FOUND" };
@@ -103,17 +116,28 @@ export const markWebhookStatus = internalMutation({
 export const recordWebhook = internalMutation({
   args: { page_id: v.string(), leadgen_id: v.string(), form_id: v.string(), created_time: v.string(), raw_payload: v.any(), retrieved_lead: v.optional(v.any()) },
   handler: async (ctx, args) => {
+    if (BLOCKED_PAGE_IDS.has(args.page_id)) return { ok: false, permanent: true, reason: "BLOCKED_PAGE_ID" };
     const connection = await ctx.db.query("meta_connections").withIndex("by_page", (q: any) => q.eq("page_id", args.page_id)).unique();
     if (!connection || connection.status !== "verified") {
       await ctx.db.insert("audit_logs", { workspace_id: connection?.workspace_id ?? "unmapped", action: "meta_webhook_rejected", entity_type: "meta_webhook", actor: "meta-webhook", details: { reason: "no_verified_za_media_connection", page_id: args.page_id, leadgen_id: args.leadgen_id, form_id: args.form_id }, created_at: new Date().toISOString() });
-      return { ok: false, reason: "NO_VERIFIED_META_CONNECTION" };
+      return { ok: false, permanent: false, reason: "NO_VERIFIED_META_CONNECTION" };
     }
-    if (BLOCKED_PAGE_IDS.has(args.page_id)) return { ok: false, reason: "BLOCKED_PAGE_ID" };
     const pageScopedIdempotencyKey = "meta:" + args.page_id + ":" + args.leadgen_id;
     const existingLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", pageScopedIdempotencyKey)).unique();
-    if (existingLead && existingLead.workspace_id === connection.workspace_id) return { ok: true, duplicate: true, lead_id: existingLead._id.toString() };
+    if (existingLead) {
+      if (existingLead.workspace_id === connection.workspace_id) {
+        return { ok: true, duplicate: true, lead_id: existingLead._id.toString() };
+      }
+      return { ok: false, permanent: true, reason: "IDEMPOTENCY_WORKSPACE_MISMATCH" };
+    }
+
     const legacyLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", "meta:" + args.leadgen_id)).unique();
-    if (legacyLead && legacyLead.workspace_id === connection.workspace_id) return { ok: true, duplicate: true, lead_id: legacyLead._id.toString() };
+    if (legacyLead) {
+      if (legacyLead.workspace_id === connection.workspace_id) {
+        return { ok: true, duplicate: true, lead_id: legacyLead._id.toString() };
+      }
+      return { ok: false, permanent: true, reason: "IDEMPOTENCY_WORKSPACE_MISMATCH" };
+    }
 
     const lead = args.retrieved_lead ?? {};
     const fields = fieldMap(lead.field_data);
@@ -165,7 +189,21 @@ export const webhook = httpAction(async (ctx, request) => {
   let body: any;
   try { body = JSON.parse(rawBody); } catch { return new Response("Invalid JSON", { status: 400 }); }
   if (body.object !== "page") return Response.json({ accepted: true, ignored: true });
+
+  let graphApiVersion: string;
+  try {
+    graphApiVersion = resolveMetaGraphApiVersion();
+  } catch (error) {
+    const errorCode = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+    if (errorCode === "migration_required") {
+      return Response.json({ error: "migration_required", message: "Upgrade META_GRAPH_API_VERSION to v26.0 or newer." }, { status: 503 });
+    }
+    return Response.json({ error: "invalid_graph_api_version", message: "META_GRAPH_API_VERSION must be a stable version v26.0 or newer." }, { status: 503 });
+  }
+
   const results = [];
+  let hasTemporaryFailure = false;
+  let hasPermanentFailure = false;
   for (const entry of Array.isArray(body.entry) ? body.entry : []) {
     for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
       if (change?.field !== "leadgen") continue;
@@ -182,31 +220,55 @@ export const webhook = httpAction(async (ctx, request) => {
           page_id: pageId, leadgen_id: leadgenId, form_id: formId, created_time: createdTime, raw_payload: value,
         });
         if (!receipt.ok || receipt.duplicate) {
-          results.push({ ...receipt, leadgen_id: leadgenId });
+          const retryable = receipt.ok === false && receipt.permanent !== true;
+          results.push({ ...receipt, leadgen_id: leadgenId, ...(receipt.ok === false ? { retryable } : {}) });
+          if (receipt.ok === false) {
+            if (retryable) hasTemporaryFailure = true;
+            else hasPermanentFailure = true;
+          }
           continue;
         }
-        const retrievedLead = await retrieveLead(leadgenId, pageAccessToken);
+        const retrievedLead = await retrieveLead(leadgenId, pageAccessToken, graphApiVersion);
         const result = await ctx.runMutation(internal.meta.recordWebhook, {
           page_id: pageId, leadgen_id: leadgenId, form_id: formId,
           created_time: String(value.created_time ?? retrievedLead?.created_time ?? ""), raw_payload: value, retrieved_lead: retrievedLead,
         });
+        const failed = result?.ok === false;
+        const permanent = failed && result.permanent === true;
+        const retryable = failed && !permanent;
         await ctx.runMutation(internal.meta.markWebhookStatus, {
-          event_key: eventKey, status: result?.ok === false ? "retryable_failed" : "processed",
-          last_error: result?.ok === false ? String(result.reason ?? "WEBHOOK_PROCESSING_FAILED") : undefined,
+          event_key: eventKey,
+          status: permanent ? "permanent_failed" : retryable ? "retryable_failed" : "processed",
+          last_error: failed ? String(result.reason ?? "WEBHOOK_PROCESSING_FAILED") : undefined,
         });
-        results.push(result);
+        results.push({ ...result, leadgen_id: leadgenId, ...(failed ? { retryable } : {}) });
+        if (permanent) hasPermanentFailure = true;
+        else if (retryable) hasTemporaryFailure = true;
       } catch (error) {
-        const reason = error instanceof Error && /^META_LEAD_RETRIEVAL_FAILED:\d{3}$/.test(error.message)
-          ? error.message
-          : "META_WEBHOOK_PROCESSING_FAILED";
-        try { await ctx.runMutation(internal.meta.markWebhookStatus, { event_key: eventKey, status: "retryable_failed", last_error: reason.slice(0, 500) }); } catch {}
-        results.push({ ok: false, leadgen_id: leadgenId, reason });
+        const retryable = isRetryableMetaWebhookError(error);
+        const rawReason = error instanceof Error ? error.message : "";
+        const metaStatus = /^META_LEAD_RETRIEVAL_FAILED:(\d{3}):/.exec(rawReason)?.[1];
+        const reason = metaStatus
+          ? "META_LEAD_RETRIEVAL_FAILED:" + metaStatus + ":upstream_error"
+          : "TEMPORARY_WEBHOOK_PROCESSING_FAILURE";
+        try {
+          await ctx.runMutation(internal.meta.markWebhookStatus, {
+            event_key: eventKey,
+            status: retryable ? "retryable_failed" : "permanent_failed",
+            last_error: reason.slice(0, 500),
+          });
+        } catch {}
+        results.push({ ok: false, leadgen_id: leadgenId, reason, retryable });
+        if (retryable) hasTemporaryFailure = true;
+        else hasPermanentFailure = true;
       }
     }
   }
-  const hasProcessingFailure = results.some((result: any) => result?.ok === false);
-  return Response.json(
-    { accepted: !hasProcessingFailure, processed: results.length, results },
-    { status: hasProcessingFailure ? 503 : 200 },
-  );
+  if (hasTemporaryFailure) {
+    return Response.json({ accepted: false, processed: results.length, results }, { status: 503 });
+  }
+  if (hasPermanentFailure) {
+    return Response.json({ accepted: false, processed: results.length, results }, { status: 422 });
+  }
+  return Response.json({ accepted: true, processed: results.length, results }, { status: 200 });
 });

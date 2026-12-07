@@ -11,7 +11,10 @@
     "test:tenant-isolation": "node --test tests/aiProviderGuard.test.mjs tests/relatedRecordGuard.test.mjs tests/workspacePatch.test.mjs tests/workspaceQuery.test.mjs",
     "test:public-lead": "node scripts/verify-public-lead.mjs && node --test tests/workspace-isolation.test.mjs tests/public-lead-error-sanitization.test.mjs tests/publicLeadGuard.test.mjs tests/core-table-boundary.test.mjs",
     "test:meta-version": "node --test tests/meta-graph-version.test.mjs",
-    "test:meta-webhook-retry": "node --test tests/meta-webhook-retry.test.mjs"
+    "test:meta-webhook-retry": "node --test tests/meta-webhook-retry.test.mjs tests/meta-webhook.test.mjs tests/meta-webhook-receipt-status.test.mjs",
+    "test:meta-webhook-tenant-isolation": "node --test tests/meta-webhook-tenant-isolation.test.mjs",
+    "test:meta-webhook-receipt-status": "node --test tests/meta-webhook-receipt-status.test.mjs",
+    "test:meta-webhook": "node --test tests/meta-webhook.test.mjs"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

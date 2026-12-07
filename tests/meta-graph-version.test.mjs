@@ -12,10 +12,17 @@ test("accepts explicitly configured v26 and newer stable major versions", () => 
   assert.equal(resolveMetaGraphApiVersion({ META_GRAPH_API_VERSION: "v27.0" }), "v27.0");
 });
 
-test("fails closed for deprecated API versions below v26", () => {
+test("accepts v25 before the documented v26 sunset", () => {
+  assert.equal(
+    resolveMetaGraphApiVersion({ META_GRAPH_API_VERSION: "v25.0" }, new Date("2026-10-26T23:59:59.999Z")),
+    "v25.0",
+  );
+});
+
+test("fails closed with a migration_required code for versions below v26 after sunset", () => {
   assert.throws(
-    () => resolveMetaGraphApiVersion({ META_GRAPH_API_VERSION: "v25.0" }),
-    /v26\.0 or newer/,
+    () => resolveMetaGraphApiVersion({ META_GRAPH_API_VERSION: "v25.0" }, new Date("2026-10-27T00:00:00.000Z")),
+    (error) => error?.code === "migration_required" && error?.status === 503,
   );
 });
 
