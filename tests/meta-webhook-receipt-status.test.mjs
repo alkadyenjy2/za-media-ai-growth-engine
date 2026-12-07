@@ -48,20 +48,21 @@ const args = {
   raw_payload: {},
 };
 
-test("unverified Meta connection is persisted as a terminal permanent failure", async () => {
+test("unverified Meta connection is retryable and does not lose the signed receipt", async () => {
   const { ctx, inserts } = makeContext();
   const result = await recordWebhookReceipt._handler(ctx, args);
   assert.equal(result.ok, false);
-  assert.equal(result.permanent, true);
-  assert.equal(result.status, "permanent_failed");
-  assert.equal(inserts[0].value.status, "permanent_failed");
+  assert.equal(result.permanent, false);
+  assert.equal(result.retryable, true);
+  assert.equal(result.status, "retryable_failed");
+  assert.equal(inserts[0].value.status, "retryable_failed");
   assert.equal(inserts[0].value.last_error, "NO_VERIFIED_META_CONNECTION");
 });
 
-test("a previously permanent-failed event is not automatically retried on provider redelivery", async () => {
+test("a retryable receipt is reprocessed after the Meta connection becomes verified", async () => {
   const existingEvent = {
     _id: { toString: () => "existing-event-id" },
-    status: "permanent_failed",
+    status: "retryable_failed",
     attempts: 1,
     last_error: "NO_VERIFIED_META_CONNECTION",
     updated_at: "2026-12-06T00:00:00.000Z",
@@ -71,13 +72,43 @@ test("a previously permanent-failed event is not automatically retried on provid
     existingEvent,
   });
   const result = await recordWebhookReceipt._handler(ctx, args);
+  assert.deepEqual(result, { ok: true, duplicate: false, status: "processing", event_key: "test-page:test-lead" });
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].value.status, "processing");
+  assert.equal(patches[0].value.workspace_id, "workspace-current");
+});
+
+test("blocked Meta Page IDs are terminal permanent failures", async () => {
+  const { ctx, inserts } = makeContext();
+  const result = await recordWebhookReceipt._handler(ctx, { ...args, page_id: "179969831856298" });
+  assert.equal(result.ok, false);
+  assert.equal(result.permanent, true);
+  assert.equal(result.retryable, false);
+  assert.equal(result.status, "permanent_failed");
+  assert.equal(inserts[0].value.status, "permanent_failed");
+  assert.equal(inserts[0].value.last_error, "BLOCKED_PAGE_ID");
+});
+
+test("a previously permanent-failed blocked event is not automatically retried", async () => {
+  const existingEvent = {
+    _id: { toString: () => "existing-event-id" },
+    status: "permanent_failed",
+    attempts: 1,
+    last_error: "BLOCKED_PAGE_ID",
+    updated_at: "2026-12-06T00:00:00.000Z",
+  };
+  const { ctx, patches } = makeContext({
+    connection: { workspace_id: "workspace-current", status: "verified" },
+    existingEvent,
+  });
+  const result = await recordWebhookReceipt._handler(ctx, { ...args, page_id: "179969831856298" });
   assert.deepEqual(result, {
     ok: false,
     duplicate: true,
     permanent: true,
     status: "permanent_failed",
-    reason: "NO_VERIFIED_META_CONNECTION",
-    event_key: "test-page:test-lead",
+    reason: "BLOCKED_PAGE_ID",
+    event_key: "179969831856298:test-lead",
   });
   assert.equal(patches.length, 0);
 });

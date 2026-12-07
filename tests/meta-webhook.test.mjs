@@ -83,8 +83,10 @@ try {
 
   let blockedFetchCalls = 0;
   globalThis.fetch = async () => { blockedFetchCalls += 1; return fetchLead(); };
-  response = await webhook._handler(ctx(async () => ({ ok: false, permanent: true, status: "permanent_failed", reason: "NO_VERIFIED_META_CONNECTION" })), request());
-  assert.equal(response.status, 422, "unverified Meta connections must be rejected before Graph retrieval");
+  response = await webhook._handler(ctx(async () => ({ ok: false, permanent: false, retryable: true, status: "retryable_failed", reason: "NO_VERIFIED_META_CONNECTION" })), request());
+  assert.equal(response.status, 503, "unverified Meta connections must remain retryable until owner authorization is restored");
+  result = await response.json();
+  assert.equal(result.results[0].retryable, true);
   assert.equal(blockedFetchCalls, 0, "unverified connections must not trigger outbound Graph requests");
 
   globalThis.fetch = fetchLead;

@@ -76,12 +76,14 @@ export const recordWebhookReceipt = internalMutation({
     const existingIsFreshlyProcessing = existing?.status === "processing" && nowMs - Date.parse(existing.updated_at) < 5 * 60 * 1000;
     if (existingIsFreshlyProcessing) return { ok: false, duplicate: true, status: "processing", reason: "EVENT_PROCESSING", event_key };
     const connection = await ctx.db.query("meta_connections").withIndex("by_page", (q: any) => q.eq("page_id", args.page_id)).unique();
-    const verified = !!connection && connection.status === "verified" && !BLOCKED_PAGE_IDS.has(args.page_id);
-    const failureReason = BLOCKED_PAGE_IDS.has(args.page_id) ? "BLOCKED_PAGE_ID" : "NO_VERIFIED_META_CONNECTION";
+    const blocked = BLOCKED_PAGE_IDS.has(args.page_id);
+    const verified = !!connection && connection.status === "verified" && !blocked;
+    const failureReason = blocked ? "BLOCKED_PAGE_ID" : "NO_VERIFIED_META_CONNECTION";
+    const failureStatus = blocked ? "permanent_failed" : "retryable_failed";
     const now = new Date().toISOString();
     if (existing) {
       await ctx.db.patch(existing._id, {
-        status: verified ? "processing" : "permanent_failed",
+        status: verified ? "processing" : failureStatus,
         attempts: existing.attempts + 1,
         workspace_id: connection?.workspace_id,
         last_error: verified ? undefined : failureReason,
@@ -91,12 +93,12 @@ export const recordWebhookReceipt = internalMutation({
       await ctx.db.insert("meta_webhook_events", {
         event_key, page_id: args.page_id, leadgen_id: args.leadgen_id, form_id: args.form_id,
         created_time: args.created_time, raw_payload: args.raw_payload,
-        status: verified ? "processing" : "permanent_failed", attempts: 1,
+        status: verified ? "processing" : failureStatus, attempts: 1,
         workspace_id: connection?.workspace_id, last_error: verified ? undefined : failureReason,
         updated_at: now,
       });
     }
-    if (!verified) return { ok: false, permanent: true, status: "permanent_failed", reason: failureReason, event_key };
+    if (!verified) return { ok: false, permanent: blocked, retryable: !blocked, status: failureStatus, reason: failureReason, event_key };
     return { ok: true, duplicate: false, status: "processing", event_key };
   },
 });
@@ -114,12 +116,12 @@ export const markWebhookStatus = internalMutation({
 export const recordWebhook = internalMutation({
   args: { page_id: v.string(), leadgen_id: v.string(), form_id: v.string(), created_time: v.string(), raw_payload: v.any(), retrieved_lead: v.optional(v.any()) },
   handler: async (ctx, args) => {
+    if (BLOCKED_PAGE_IDS.has(args.page_id)) return { ok: false, permanent: true, reason: "BLOCKED_PAGE_ID" };
     const connection = await ctx.db.query("meta_connections").withIndex("by_page", (q: any) => q.eq("page_id", args.page_id)).unique();
     if (!connection || connection.status !== "verified") {
       await ctx.db.insert("audit_logs", { workspace_id: connection?.workspace_id ?? "unmapped", action: "meta_webhook_rejected", entity_type: "meta_webhook", actor: "meta-webhook", details: { reason: "no_verified_za_media_connection", page_id: args.page_id, leadgen_id: args.leadgen_id, form_id: args.form_id }, created_at: new Date().toISOString() });
-      return { ok: false, permanent: true, reason: "NO_VERIFIED_META_CONNECTION" };
+      return { ok: false, permanent: false, reason: "NO_VERIFIED_META_CONNECTION" };
     }
-    if (BLOCKED_PAGE_IDS.has(args.page_id)) return { ok: false, permanent: true, reason: "BLOCKED_PAGE_ID" };
     const pageScopedIdempotencyKey = "meta:" + args.page_id + ":" + args.leadgen_id;
     const existingLead = await ctx.db.query("leads").withIndex("by_idempotency", (q: any) => q.eq("idempotency_key", pageScopedIdempotencyKey)).unique();
     if (existingLead) {
