@@ -4,10 +4,12 @@ import test from "node:test";
 
 const source = await readFile(new URL("../convex/meta.ts", import.meta.url), "utf8");
 
-test("Meta webhook responds with retryable 503 when lead processing fails", () => {
-  assert.match(source, /const hasProcessingFailure = results\.some\(\(result: any\) => result\?\.ok === false\)/);
-  assert.match(source, /status: hasProcessingFailure \? 503 : 200/);
-  assert.match(source, /accepted: !hasProcessingFailure/);
+test("Meta webhook separates temporary 503 failures from permanent 422 failures", () => {
+  assert.match(source, /let hasTemporaryFailure = false/);
+  assert.match(source, /let hasPermanentFailure = false/);
+  assert.match(source, /status: 503/);
+  assert.match(source, /status: 422/);
+  assert.match(source, /isRetryableMetaWebhookError\(error\)/);
 });
 
 test("Meta lead persistence retains indexed idempotency checks before inserting leads", () => {
@@ -24,7 +26,7 @@ test("Failed Graph API retrieval is surfaced as a processing failure", () => {
 
 test("webhook durably records each signed lead event before calling Meta Graph", () => {
   const receipt = source.indexOf("ctx.runMutation(internal.meta.recordWebhookReceipt");
-  const retrieval = source.indexOf("await retrieveLead(leadgenId, pageAccessToken)");
+  const retrieval = source.indexOf("await retrieveLead(leadgenId, pageAccessToken, graphApiVersion)");
   assert.ok(receipt >= 0, "must persist a durable receipt before retrieving lead details");
   assert.ok(retrieval >= 0, "must retrieve lead details after receipt");
   assert.ok(receipt < retrieval, "receipt must be committed before external retrieval");
@@ -34,7 +36,7 @@ test("durable webhook event ledger is indexed by stable page and lead ID and tra
   const schema = await readFile(new URL("../convex/schema.ts", import.meta.url), "utf8");
   assert.match(schema, /meta_webhook_events: defineTable/);
   assert.match(schema, /by_event_key/);
-  assert.match(schema, /status: v\.union\(v\.literal\("received"\), v\.literal\("processing"\), v\.literal\("processed"\), v\.literal\("retryable_failed"\)\)/);
+  assert.match(schema, /status: v\.union\(v\.literal\("received"\), v\.literal\("processing"\), v\.literal\("processed"\), v\.literal\("retryable_failed"\), v\.literal\("permanent_failed"\)\)/);
   assert.match(source, /args\.page_id \+ ":" \+ args\.leadgen_id/);
   assert.match(source, /recordWebhookReceipt/);
 });
@@ -58,7 +60,7 @@ test("in-flight duplicate deliveries remain retryable until the first processing
 test("unexpected internal processing errors are sanitized before webhook response", () => {
   const webhook = source.slice(source.indexOf("export const webhook"));
   assert.doesNotMatch(webhook, /const reason = error instanceof Error \? error\.message/);
-  assert.match(webhook, /META_WEBHOOK_PROCESSING_FAILED/);
+  assert.match(webhook, /TEMPORARY_WEBHOOK_PROCESSING_FAILURE/);
 });
 
 test("Meta page access token is sent in the Authorization header, never in the request URL", () => {
@@ -83,11 +85,14 @@ test("Meta webhook rejects oversized request bodies before parsing or persisting
 });
 
 
-test("legacy Meta idempotency records are only reused inside the connected workspace", () => {
-  assert.match(source, /if \(legacyLead && legacyLead\.workspace_id === connection\.workspace_id\) return/);
+test("legacy Meta idempotency records fail closed across workspaces", () => {
+  assert.match(source, /if \(legacyLead\) \{/);
+  assert.match(source, /legacyLead\.workspace_id === connection\.workspace_id/);
+  assert.match(source, /IDEMPOTENCY_WORKSPACE_MISMATCH/);
 });
 
-
-test("page-scoped Meta idempotency records are only reused inside the connected workspace", () => {
-  assert.match(source, /if \(existingLead && existingLead\.workspace_id === connection\.workspace_id\) return/);
+test("page-scoped Meta idempotency records fail closed across workspaces", () => {
+  assert.match(source, /if \(existingLead\) \{/);
+  assert.match(source, /existingLead\.workspace_id === connection\.workspace_id/);
+  assert.match(source, /IDEMPOTENCY_WORKSPACE_MISMATCH/);
 });

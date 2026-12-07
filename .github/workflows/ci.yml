@@ -19,6 +19,7 @@ jobs:
       - run: npm run test:public-lead
       - run: npm run test:meta-version
       - run: npm run test:meta-webhook-retry
+      - run: npm run test:meta-webhook-tenant-isolation
       - run: npm run test:tenant-isolation
       - run: npm run typecheck
       - run: npx tsc --noEmit --target ES2020 --module ESNext --moduleResolution bundler --skipLibCheck convex/meta.ts
